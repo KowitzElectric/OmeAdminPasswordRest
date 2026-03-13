@@ -1,0 +1,13 @@
+# PowerShell
+*.psd1.user
+*.psm1.user
+
+# VSCode
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
