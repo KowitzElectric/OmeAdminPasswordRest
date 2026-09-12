@@ -26,7 +26,6 @@ function Test-OmeAdminPassword {
         [switch]$SkipCertificateCheck
     )
 
-    Begin {
     $uri = "https://$OmeServerName/api/SessionService/Sessions"
 
     $commonParams = @{
@@ -42,18 +41,16 @@ function Test-OmeAdminPassword {
         Password    = $AdminPasswordToTest
         SessionType = 'API'
     } | ConvertTo-Json
-    }
-    Process {
-    try {
-        # Using Invoke-WebRequest because we need response headers (X-Auth-Token)
-        $testPasswordParams = $commonParams + @{
-            Uri                = $uri
-            Method             = 'Post'
-            Body               = $body
-        }
-        $response = Invoke-WebRequest @testPasswordParams
 
-        $token = $response.Headers['X-Auth-Token']
+    try {
+        $testPasswordParams = $commonParams + @{
+            Uri    = $uri
+            Method = 'Post'
+            Body   = $body
+        }
+        $null = Invoke-RestMethod @testPasswordParams -ResponseHeadersVariable respHeaders -StatusCodeVariable respStatusCode
+
+        $token = $respHeaders['X-Auth-Token']
         if ($token -is [array]) { $token = $token[0] }
 
         if (-not $token) {
@@ -67,7 +64,7 @@ function Test-OmeAdminPassword {
 
         return [pscustomobject]@{
             Success    = $true
-            StatusCode = $response.StatusCode
+            StatusCode = $respStatusCode
             Message    = "Admin credential test succeeded."
         }
     }
@@ -82,6 +79,4 @@ function Test-OmeAdminPassword {
             Message    = $_.Exception.Message
         }
     }
-} # Process {
-End{}
-} # Test-OmeAdminPassword {
+}

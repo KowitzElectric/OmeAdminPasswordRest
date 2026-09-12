@@ -73,9 +73,9 @@ function Set-OmeAdminPassword {
     }
 
     try {
-        $sessionResp = Invoke-WebRequest @sessionParams
+        $null = Invoke-RestMethod @sessionParams -ResponseHeadersVariable sessionRespHeaders
 
-        $token = $sessionResp.Headers['X-Auth-Token']
+        $token = $sessionRespHeaders['X-Auth-Token']
         if ($token -is [array]) { $token = $token[0] }
 
         if (-not $token) {
@@ -141,20 +141,40 @@ function Set-OmeAdminPassword {
     }
 
     try {
-        $putResp = Invoke-WebRequest @putParams
+        $null = Invoke-RestMethod @putParams -StatusCodeVariable putStatusCode
 
         return [pscustomobject]@{
             Success    = $true
-            StatusCode = $putResp.StatusCode
+            StatusCode = $putStatusCode
             Message    = 'Admin password updated successfully.'
         }
     }
     catch {
-        return [pscustomobject]@{
-            Success    = $false
-            StatusCode = if ($_.Exception.Response) { $_.Exception.Response.StatusCode.value__ } else { $null }
-            Message    = "Failed to update password: $($_.Exception.Message)"
+    $statusCode = if ($_.Exception.Response) { $_.Exception.Response.StatusCode.value__ } else { $null }
+    $rawBody    = $_.ErrorDetails.Message
+
+    $omeMessage = $rawBody
+    if ($rawBody) {
+        try {
+            $parsed = $rawBody | ConvertFrom-Json
+            $info   = $parsed.error.'@Message.ExtendedInfo'
+            if ($info) {
+                $omeMessage = ($info | ForEach-Object { "[$($_.MessageId)] $($_.Message)" }) -join ' | '
+            }
+            else {
+                $omeMessage = $parsed.error.message
+            }
+        }
+        catch {
+            # body wasn't the expected OData error shape — fall back to raw text
         }
     }
+
+    return [pscustomobject]@{
+        Success    = $false
+        StatusCode = $statusCode
+        Message    = "Failed to update password: $omeMessage"
+    }
+}
     #endregion
 }

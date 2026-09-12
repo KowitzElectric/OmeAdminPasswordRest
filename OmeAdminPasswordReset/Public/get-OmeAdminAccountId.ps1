@@ -23,7 +23,7 @@ function Get-OmeAdminAccountId {
     If specified, returns the full matched account object(s) instead of only the Id and name.
 
     .PARAMETER skipCertificateCheck
-    If specified, adds -SkipCertificateCheck to the Invoke-WebRequest calls. This is helpful for internal OME servers that use self-signed certificates.
+    If specified, adds -SkipCertificateCheck to the Invoke-RestMethod calls. This is helpful for internal OME servers that use self-signed certificates.
 
     .EXAMPLE
     Get-OmeAdminAccountId -OmeServerName "omeSrv01.example.local" -skipCertificateCheck
@@ -69,10 +69,6 @@ function Get-OmeAdminAccountId {
         [switch]$skipCertificateCheck
     )
 
-    if (-not $Credential) {
-        $Credential = Get-Credential -Message "Enter your OME credentials for $OmeServerName"
-    }
-
     $sessionUri  = "https://$OmeServerName/api/SessionService/Sessions"
     $accountsUri = "https://$OmeServerName/api/AccountService/Accounts"
 
@@ -97,9 +93,8 @@ function Get-OmeAdminAccountId {
         Body                = $sessionBody
     }
 
-    # We use Invoke-WebRequest here because the auth token is returned in headers
     try{
-    $sessionResp = Invoke-WebRequest @params
+    $null = Invoke-RestMethod @params -ResponseHeadersVariable sessionRespHeaders
     }
     catch {
         $messageFromShell = $_.ErrorDetails.Message;
@@ -109,26 +104,38 @@ function Get-OmeAdminAccountId {
             return
         }
         else{
-            $generalErrorMessage = ($_ | ConvertFrom-Json ).error.message
-            $detailedErrorMessage = ($_ | ConvertFrom-Json ).error.'@Message.ExtendedInfo'.message
-            $detailedErrorMessageId = ($_ | ConvertFrom-Json ).error.'@Message.ExtendedInfo'.messageId
-            $detailedErrorMessageResolution = ($_ | ConvertFrom-Json ).error.'@Message.ExtendedInfo'.resolution
-            switch($detailedErrorMessageId) {
-                "CUSR2003" {
-                    $detailedOutput = "Authentication failed: $generalErrorMessage Details: $detailedErrorMessage Resolution: $detailedErrorMessageResolution"
-                    Write-Error $detailedOutput
-                    return
+            # Try to parse as JSON, but if it fails, output the raw response
+            try {
+                $errorJson = $_.ErrorDetails.Message | ConvertFrom-Json
+                $generalErrorMessage = $errorJson.error.message
+                $detailedErrorMessage = $errorJson.error.'@Message.ExtendedInfo'.message
+                $detailedErrorMessageId = $errorJson.error.'@Message.ExtendedInfo'.messageId
+                $detailedErrorMessageResolution = $errorJson.error.'@Message.ExtendedInfo'.resolution
+                
+                switch($detailedErrorMessageId) {
+                    "CUSR2003" {
+                        $detailedOutput = "Authentication failed: $generalErrorMessage Details: $detailedErrorMessage Resolution: $detailedErrorMessageResolution"
+                        Write-Error $detailedOutput
+                        return
+                    }
+                    default {
+                        $detailedOutput = "There was an error with ID: $detailedErrorMessageId.  Message: $generalErrorMessage. Details: $detailedErrorMessage. Resolution: $detailedErrorMessageResolution"
+                        Write-Error $detailedOutput
+                        return
+                    }
                 }
-                default {
-                    $detailedOutput = "There was an error with ID: $generalErrorMessageId.  Message: $generalErrorMessage. Details: $detailedErrorMessage. Resolution: $detailedErrorMessageResolution"
-                    Write-Error $detailedOutput
-                    return
-                }
+            }
+            catch {
+                # If JSON parsing fails, output the raw error
+                $httpStatusCode = if ($_.Exception.Response) { $_.Exception.Response.StatusCode.value__ } else { "Unknown" }
+                $detailedOutput = "Authentication request failed with HTTP $httpStatusCode. Raw response: $messageFromShell"
+                Write-Error $detailedOutput
+                return
             }
         }
     }
 
-    $token = $sessionResp.Headers['X-Auth-Token']
+    $token = $sessionRespHeaders['X-Auth-Token']
     if ($token -is [array]) { $token = $token[0] }
 
     if (-not $token) {
@@ -144,9 +151,9 @@ function Get-OmeAdminAccountId {
         Headers             = $header
     }
 
-    $c = Invoke-WebRequest @accountsParams
+    $accountsResp = Invoke-RestMethod @accountsParams
 
-    $accounts = ($c.Content | ConvertFrom-Json).value
+    $accounts = $accountsResp.value
 
     if (-not $accounts) {
         throw "Accounts response did not contain a .value collection."
